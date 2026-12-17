@@ -1,0 +1,25 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "scheduler-959e0",
+          "appId": "1:262268557195:android:3cbf1df33c09e1d5e7018e",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "scheduler-959e0",
+          "configurations": {
+            "android": "1:262268557195:android:3cbf1df33c09e1d5e7018e",
+            "ios": "1:262268557195:ios:a102f046cb6be0a0e7018e",
+            "macos": "1:262268557195:ios:a102f046cb6be0a0e7018e",
+            "web": "1:262268557195:web:40e5c82357e091cae7018e",
+            "windows": "1:262268557195:web:40e5c82357e091cae7018e"
+          }
+        }
+      }
+    }
+  }
+}
