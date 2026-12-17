@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:uuid/uuid.dart';
 import '../database/db_actions.dart';
 import 'package:calendar/auth/auth_service.dart';
 
@@ -84,9 +83,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       String userName = _namesController.text.trim();
       String phoneNumber = _phoneNumberController.text.trim();
       if (userName == "") {
-        var uuid = Uuid();
-        String id = uuid.v4();
-        userName = "user" + id;
+        userName = 'New member';
       }
       await _dbService.addUser(
         userId,

@@ -1,16 +1,22 @@
-# calendar
+# Auto Scheduler
 
-A new Flutter project.
+Speak it. Schedule it. Share it.
 
-## Getting Started
+A Flutter calendar workspace backed by Firebase Auth and Firestore, with shared
+calendars, live event views, text/voice event proposals and Android widgets.
 
-This project is a starting point for a Flutter application.
+```text
+flutter pub get
+flutter run -d chrome
+```
 
-A few resources to get you started if this is your first Flutter project:
+The existing Firebase configuration is retained. Use a staging account for
+development and authenticated end-to-end tests.
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+Read [PRODUCT_AUDIT.md](PRODUCT_AUDIT.md) for the original architecture and
+[DELIVERY.md](DELIVERY.md) for implemented capabilities, verification commands,
+the optional AI service contract and remaining production release gates.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+The calendar security policy in `firestore.rules` is a **review candidate**.
+It is isolated from production configuration and must be combined with a
+complete private-profile and invitation backend before deployment.

@@ -1,395 +1,330 @@
+import 'package:calendar/auth/user_Logged_data.dart';
+import 'package:calendar/database/scheduling_service.dart';
+import 'package:calendar/database/workspace_store.dart';
+import 'package:calendar/models/scheduling_request.dart';
+import 'package:calendar/widgets/workspace_components.dart';
+import 'package:calendar/widgets/workspace_event_editor.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:intl/intl.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 class AIChatScreen extends StatefulWidget {
-  const AIChatScreen({Key? key}) : super(key: key);
-
+  final WorkspaceStore? store;
+  final bool startVoice;
+  final String? initialText;
+  const AIChatScreen({
+    super.key,
+    this.store,
+    this.startVoice = false,
+    this.initialText,
+  });
   @override
   State<AIChatScreen> createState() => _AIChatScreenState();
 }
 
 class _AIChatScreenState extends State<AIChatScreen> {
-  final TextEditingController _messageController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final List<ChatMessage> _messages = [];
-  bool _isListening = false;
-  bool _showSendIcon = false;
-  late SpeechToText _speechRecognition;
+  final _input = TextEditingController();
+  final _speech = SpeechToText();
+  late final WorkspaceStore _store;
+  List<SchedulingProposal> _proposals = [];
+  bool _working = false;
+  bool _listening = false;
+  double _level = 0;
+  String? _message;
 
   @override
   void initState() {
     super.initState();
-    _messageController.addListener(_onTextChanged);
-    _speechRecognition = SpeechToText();
-
-    // Add welcome message
-    _addBotMessage("Hi! I'm your AI assistant. How can I help you today?");
+    _store =
+        widget.store ?? (WorkspaceStore(HiveService().getUserUuid())..start());
+    _input.text = widget.initialText ?? '';
+    if (widget.startVoice) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _voice();
+      });
+    }
   }
 
-  void _onTextChanged() {
+  Future<void> _interpret() async {
+    if (_working || _input.text.trim().isEmpty) return;
+    if (_listening) await _speech.stop();
+    if (!mounted) return;
     setState(() {
-      _showSendIcon = _messageController.text.isNotEmpty;
+      _working = true;
+      _listening = false;
+      _message = null;
+      _proposals = [];
     });
+    try {
+      final proposals = await SchedulingService().interpret(
+        _input.text.trim(),
+        _store,
+      );
+      if (mounted) setState(() => _proposals = proposals);
+    } catch (e) {
+      if (mounted)
+        setState(
+          () =>
+              _message =
+                  e is FormatException
+                      ? e.message
+                      : 'The request could not be interpreted. Check your connection and try again.',
+        );
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _voice() async {
+    if (_listening) {
+      await _speech.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    if (!kIsWeb &&
+        {
+          TargetPlatform.windows,
+          TargetPlatform.linux,
+        }.contains(defaultTargetPlatform)) {
+      setState(
+        () =>
+            _message =
+                'Voice capture is not available on this platform. Type your request below.',
+      );
+      return;
+    }
+    try {
+      final available = await _speech.initialize(
+        onStatus: (status) {
+          if (mounted && (status == 'done' || status == 'notListening')) {
+            setState(() => _listening = false);
+          }
+        },
+        onError: (_) {
+          if (mounted)
+            setState(() {
+              _listening = false;
+              _message =
+                  'Voice capture stopped. Check microphone access or type your request.';
+            });
+        },
+      );
+      if (!mounted) return;
+      if (!available) {
+        setState(
+          () =>
+              _message =
+                  'Speech recognition is unavailable. Check microphone permission in device settings.',
+        );
+        return;
+      }
+      setState(() {
+        _listening = true;
+        _message = null;
+      });
+      await _speech.listen(
+        onResult: (result) {
+          if (mounted)
+            setState(() {
+              _input.text = result.recognizedWords;
+              if (result.finalResult) _listening = false;
+            });
+        },
+        onSoundLevelChange: (level) {
+          if (mounted) setState(() => _level = ((level + 2) / 12).clamp(0, 1));
+        },
+        listenFor: const Duration(seconds: 45),
+        pauseFor: const Duration(seconds: 5),
+        listenOptions: SpeechListenOptions(
+          partialResults: true,
+          cancelOnError: true,
+        ),
+      );
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          _listening = false;
+          _message =
+              'Voice capture is unavailable. You can still type your request.';
+        });
+    }
+  }
+
+  Future<void> _review(SchedulingProposal proposal) async {
+    final saved = await openEventEditor(
+      context,
+      _store,
+      title: proposal.title,
+      date: proposal.start,
+      end: proposal.end,
+      calendarId: proposal.calendarId,
+    );
+    if (saved == true && mounted)
+      setState(() {
+        _proposals.remove(proposal);
+        _message = '“${proposal.title}” was saved to your calendar.';
+      });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Scheduling assistant')),
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SectionHeading(
+              title: 'Say it. Make time for it.',
+              subtitle: 'Turn a thought into a plan you can review.',
+            ),
+            if (!SchedulingService.connected)
+              const FeedbackBanner(
+                message:
+                    'Quick scheduling is available in English. Advanced AI is not connected. '
+                    'Use a date and an explicit time for each one-time event.',
+              ),
+            const SizedBox(height: 24),
+            TextField(
+              controller: _input,
+              minLines: 3,
+              maxLines: 8,
+              maxLength: 4000,
+              decoration: const InputDecoration(
+                hintText:
+                    'Gym tomorrow at 7am for 1 hour; dentist Friday at 10am for 30 minutes',
+                labelText: 'What would you like to plan?',
+                alignLabelWithHint: true,
+              ),
+            ),
+            if (_listening) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                liveRegion: true,
+                label: 'Recording. Tap stop when finished.',
+                child: Column(
+                  children: [
+                    LinearProgressIndicator(value: _level),
+                    const SizedBox(height: 8),
+                    const Text('Listening… Your transcript appears above.'),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: _working ? null : _interpret,
+                  icon: const Icon(Icons.auto_awesome, size: 18),
+                  label: Text(_working ? 'Interpreting…' : 'Preview events'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _working ? null : _voice,
+                  icon: Icon(_listening ? Icons.stop : Icons.mic_none),
+                  label: Text(_listening ? 'Stop recording' : 'Use voice'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Nothing is saved until you review and confirm. '
+              'Quick scheduling proposes one hour when no duration is given. '
+              'Voice starts only when you tap the microphone; the app does not store recordings.',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+            if (_working)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: LinearProgressIndicator(),
+              ),
+            if (_message != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: FeedbackBanner(message: _message!),
+              ),
+            if (_proposals.isNotEmpty) ...[
+              const SizedBox(height: 32),
+              Text(
+                '${_proposals.length} event proposal${_proposals.length == 1 ? '' : 's'}',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 16),
+              for (final proposal in _proposals) _proposalCard(proposal),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _proposalCard(SchedulingProposal proposal) {
+    final conflicts =
+        _store.events
+            .where(
+              (event) =>
+                  event.date.isBefore(proposal.end) &&
+                  event.displayEnd.isAfter(proposal.start),
+            )
+            .length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                proposal.title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '${DateFormat('EEE, MMM d · HH:mm').format(proposal.start)}'
+                ' – ${DateFormat.Hm().format(proposal.end)} · ${proposal.start.timeZoneName}',
+              ),
+              if (conflicts > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '$conflicts overlapping event${conflicts == 1 ? '' : 's'}. Review before saving.',
+                  ),
+                ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                children: [
+                  FilledButton.tonal(
+                    onPressed: () => _review(proposal),
+                    child: const Text('Review & save'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        () => setState(() => _proposals.remove(proposal)),
+                    child: const Text('Discard'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    _messageController.dispose();
-    _scrollController.dispose();
+    if (_speech.isListening) _speech.cancel();
+    _input.dispose();
+    if (widget.store == null) _store.dispose();
     super.dispose();
   }
-
-  void _addUserMessage(String message) {
-    setState(() {
-      _messages.add(
-        ChatMessage(text: message, isUser: true, timestamp: DateTime.now()),
-      );
-
-      // Auto-scroll to bottom
-      _scrollToBottom();
-    });
-
-    // Simulate AI response
-    _simulateAIResponse(message);
-  }
-
-  void _addBotMessage(String message) {
-    setState(() {
-      _messages.add(
-        ChatMessage(text: message, isUser: false, timestamp: DateTime.now()),
-      );
-
-      // Auto-scroll to bottom
-      _scrollToBottom();
-    });
-  }
-
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  void _simulateAIResponse(String userMessage) {
-    // Simulate typing delay
-    Future.delayed(const Duration(milliseconds: 500), () {
-      String response;
-
-      // Simple response logic based on user input
-      if (userMessage.toLowerCase().contains('hello') ||
-          userMessage.toLowerCase().contains('hi')) {
-        response = "Hello! How can I assist you with your schedule today?";
-      } else if (userMessage.toLowerCase().contains('event') ||
-          userMessage.toLowerCase().contains('schedule') ||
-          userMessage.toLowerCase().contains('calendar')) {
-        response =
-            "I can help you manage your events. Would you like me to create a new event, check your schedule, or something else?";
-      } else if (userMessage.toLowerCase().contains('thank')) {
-        response = "You're welcome! Is there anything else you need help with?";
-      } else if (userMessage.toLowerCase().contains('create') ||
-          userMessage.toLowerCase().contains('add')) {
-        response =
-            "To create a new event, please provide the title, date, time, and any other details you'd like to include.";
-      } else {
-        response =
-            "I'm here to help with your scheduling needs. You can ask me to create events, check your calendar, or manage your schedule.";
-      }
-
-      _addBotMessage(response);
-    });
-  }
-
-  Future<void> _toggleListening() async {
-    if (!_isListening) {
-      // Request microphone permission if not already granted
-      if (await Permission.microphone.status.isDenied) {
-        PermissionStatus status = await Permission.microphone.request();
-        if (status.isDenied) {
-          _showPermissionDeniedDialog();
-          return;
-        }
-      }
-
-      // Start listening
-      setState(() {
-        _isListening = true;
-      });
-
-      try {
-        bool available = await _speechRecognition.initialize(
-          onStatus: (status) => print('Speech recognition status: $status'),
-          onError: (error) => print('Speech recognition error: $error'),
-        );
-
-        if (available) {
-          _speechRecognition.listen(
-            onResult: (result) {
-              setState(() {
-                _messageController.text = result.recognizedWords;
-                if (result.recognizedWords.isNotEmpty) {
-                  _showSendIcon = true;
-                }
-              });
-            },
-          );
-        }
-      } catch (e) {
-        print('Error initializing speech recognition: $e');
-      }
-    } else {
-      // Stop listening
-      setState(() {
-        _isListening = false;
-      });
-
-      _speechRecognition.stop();
-    }
-  }
-
-  void _showPermissionDeniedDialog() {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: const Text('Microphone Permission Required'),
-          content: const Text(
-            'This app needs microphone access to convert your speech to text. '
-            'Please grant microphone permission in your device settings.',
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: const Text('CANCEL'),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-            ),
-            TextButton(
-              child: const Text('OPEN SETTINGS'),
-              onPressed: () {
-                Navigator.of(context).pop();
-                openAppSettings();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _handleSend() {
-    if (_messageController.text.trim().isNotEmpty) {
-      _addUserMessage(_messageController.text.trim());
-      _messageController.clear();
-      setState(() {
-        _showSendIcon = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('AI Assistant'),
-        backgroundColor: const Color(0xFF1E1E2E),
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      body: Container(
-        color: const Color(0xFF121212),
-        child: Column(
-          children: [
-            // Chat messages
-            Expanded(
-              child:
-                  _messages.isEmpty
-                      ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.smart_toy,
-                              size: 64,
-                              color: Colors.white.withOpacity(0.5),
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              "Start a conversation with your AI assistant",
-                              style: TextStyle(
-                                fontSize: 16,
-                                color: Colors.white70,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
-                      )
-                      : ListView.builder(
-                        controller: _scrollController,
-                        padding: const EdgeInsets.all(16),
-                        itemCount: _messages.length,
-                        itemBuilder: (context, index) {
-                          final message = _messages[index];
-                          return _buildMessageBubble(message);
-                        },
-                      ),
-            ),
-
-            // Input area
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E1E2E),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 10,
-                    offset: const Offset(0, -5),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  // Text input
-                  Expanded(
-                    child: TextField(
-                      controller: _messageController,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        hintText: 'Type a message...',
-                        hintStyle: TextStyle(
-                          color: Colors.white.withOpacity(0.5),
-                        ),
-                        filled: true,
-                        fillColor: const Color(0xFF2D2D3A),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                      ),
-                      maxLines: null,
-                      textCapitalization: TextCapitalization.sentences,
-                    ),
-                  ),
-
-                  // Microphone or Send button
-                  Container(
-                    margin: const EdgeInsets.only(left: 8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF6C63FF),
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        _showSendIcon ? Icons.send : Icons.mic,
-                        color: Colors.white,
-                      ),
-                      onPressed: _showSendIcon ? _handleSend : _toggleListening,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMessageBubble(ChatMessage message) {
-    final isUser = message.isUser;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8.0),
-      child: Row(
-        mainAxisAlignment:
-            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!isUser) ...[
-            CircleAvatar(
-              backgroundColor: const Color(0xFF6C63FF),
-              child: const Icon(Icons.smart_toy, color: Colors.white, size: 16),
-              radius: 16,
-            ),
-            const SizedBox(width: 8),
-          ],
-
-          Flexible(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color:
-                    isUser ? const Color(0xFF6C63FF) : const Color(0xFF2D2D3A),
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(16),
-                  topRight: const Radius.circular(16),
-                  bottomLeft: Radius.circular(isUser ? 16 : 4),
-                  bottomRight: Radius.circular(isUser ? 4 : 16),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.text,
-                    style: const TextStyle(color: Colors.white, fontSize: 16),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _formatTime(message.timestamp),
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.7),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          if (isUser) ...[
-            const SizedBox(width: 8),
-            CircleAvatar(
-              backgroundColor: const Color(0xFF6C63FF).withOpacity(0.2),
-              child: const Icon(Icons.person, color: Colors.white, size: 16),
-              radius: 16,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  String _formatTime(DateTime timestamp) {
-    final hour = timestamp.hour.toString().padLeft(2, '0');
-    final minute = timestamp.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
-  }
-}
-
-class ChatMessage {
-  final String text;
-  final bool isUser;
-  final DateTime timestamp;
-
-  ChatMessage({
-    required this.text,
-    required this.isUser,
-    required this.timestamp,
-  });
 }

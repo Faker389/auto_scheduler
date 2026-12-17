@@ -1,0 +1,135 @@
+rules_version = '2';
+// REVIEW CANDIDATE: not wired to production firebase.json. This protects the
+// calendar domain. Public profile / invitation migration must precede rollout.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(data) { return data.get('ownerId', data.get('ownerID', '')); }
+    function member(data) {
+      return signedIn() && (owner(data) == request.auth.uid ||
+        request.auth.uid in data.get('members', []));
+    }
+    function role(data) {
+      let assigned = data.get('roles', {}).get(request.auth.uid,
+        request.auth.uid in data.get('taskPermission', []) ? 'editor' : 'viewer');
+      return owner(data) == request.auth.uid ? 'owner' :
+        (assigned in ['admin', 'editor', 'contributor', 'viewer', 'freeBusy'] ? assigned : 'viewer');
+    }
+    function ability(data, key) {
+      let r = role(data);
+      let overrides = data.get('permissionOverrides', {}).get(request.auth.uid, {});
+      let defaultValue =
+        (key == 'viewDetails' && r in ['admin', 'editor', 'contributor', 'viewer']) ||
+        (key in ['createEvents', 'editOwn', 'deleteOwn'] && r in ['admin', 'editor', 'contributor']) ||
+        (key in ['editAll', 'deleteAll'] && r in ['admin', 'editor']) ||
+        (key in ['inviteMembers', 'managePermissions'] && r == 'admin');
+      return member(data) && (r == 'owner' || overrides.get(key, defaultValue) == true);
+    }
+    function scheduler(id) {
+      return get(/databases/$(database)/documents/schedulers/$(id)).data;
+    }
+
+    match /schedulers/{calendarId} {
+      allow read: if member(resource.data) ||
+        (signedIn() && (request.auth.uid in resource.data.get('pendingRequest', []) ||
+          request.auth.uid in resource.data.get('pendingInvitations', [])));
+      allow create: if signedIn() && owner(request.resource.data) == request.auth.uid &&
+        request.resource.data.members == [request.auth.uid] &&
+        request.resource.data.get('roles', {}) == {} &&
+        request.resource.data.get('permissionOverrides', {}) == {} &&
+        request.resource.data.get('taskPermission', []) == [] &&
+        request.resource.data.get('peoplePermission', []) == [];
+      allow delete: if signedIn() && owner(resource.data) == request.auth.uid;
+
+      function ownerUpdate() {
+        return owner(resource.data) == request.auth.uid &&
+          owner(request.resource.data) in request.resource.data.members &&
+          (owner(request.resource.data) == owner(resource.data) ||
+            owner(request.resource.data) in resource.data.members);
+      }
+      function invitationResponse() {
+        let uid = request.auth.uid;
+        let before = resource.data;
+        let after = request.resource.data;
+        return (uid in before.get('pendingRequest', []) ||
+            uid in before.get('pendingInvitations', [])) &&
+          after.diff(before).affectedKeys().hasOnly(['members', 'pendingRequest', 'pendingInvitations']) &&
+          after.get('pendingRequest', []) == before.get('pendingRequest', []).removeAll([uid]) &&
+          after.get('pendingInvitations', []) == before.get('pendingInvitations', []).removeAll([uid]) &&
+          (after.members == before.members ||
+            after.members.toSet() == before.members.toSet().union([uid].toSet()));
+      }
+      function invite() {
+        return (ability(resource.data, 'inviteMembers') ||
+            (member(resource.data) && request.auth.uid in resource.data.get('peoplePermission', []))) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingRequest', 'pendingInvitations']);
+      }
+      function memberChange() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let target = after.get('memberChangeTarget', '');
+        let targetRole = before.get('roles', {}).get(target, 'viewer');
+        return target != owner(before) &&
+          ((target == request.auth.uid && member(before)) ||
+            (ability(before, 'managePermissions') && targetRole != 'admin')) &&
+          after.diff(before).affectedKeys().hasOnly([
+            'members', 'roles', 'permissionOverrides', 'taskPermission',
+            'peoplePermission', 'memberChangeTarget'
+          ]) &&
+          after.members == before.members.removeAll([target]) &&
+          after.get('roles', {}).diff(before.get('roles', {})).affectedKeys().hasOnly([target]) &&
+          !(target in after.get('roles', {})) &&
+          after.get('permissionOverrides', {}).diff(before.get('permissionOverrides', {})).affectedKeys().hasOnly([target]) &&
+          !(target in after.get('permissionOverrides', {})) &&
+          after.get('taskPermission', []) == before.get('taskPermission', []).removeAll([target]) &&
+          after.get('peoplePermission', []) == before.get('peoplePermission', []).removeAll([target]);
+      }
+      function adminPermissionChange() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let target = after.get('permissionTarget', '');
+        return ability(before, 'managePermissions') && target != request.auth.uid &&
+          target != owner(before) && target in before.members &&
+          before.get('roles', {}).get(target, 'viewer') != 'admin' &&
+          after.get('roles', {}).get(target, '') in ['editor', 'contributor', 'viewer', 'freeBusy'] &&
+          after.diff(before).affectedKeys().hasOnly([
+            'roles', 'permissionOverrides', 'taskPermission', 'peoplePermission', 'permissionTarget'
+          ]) &&
+          after.get('roles', {}).diff(before.get('roles', {})).affectedKeys().hasOnly([target]) &&
+          after.get('permissionOverrides', {}).diff(before.get('permissionOverrides', {})).affectedKeys().hasOnly([target]) &&
+          after.get('permissionOverrides', {}).get(target, {}) == {} &&
+          after.get('taskPermission', []).toSet().difference(before.get('taskPermission', []).toSet()).hasOnly([target]) &&
+          before.get('taskPermission', []).toSet().difference(after.get('taskPermission', []).toSet()).hasOnly([target]) &&
+          after.get('peoplePermission', []) == before.get('peoplePermission', []).removeAll([target]);
+      }
+      allow update: if signedIn() &&
+        (ownerUpdate() || invitationResponse() || invite() || memberChange() || adminPermissionChange());
+
+      match /events/{eventId} {
+        allow read: if ability(scheduler(calendarId), 'viewDetails');
+        function validEvent() {
+          return request.resource.data.title is string &&
+            request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200 &&
+            request.resource.data.createdBy is string;
+        }
+        allow create: if ability(getAfter(/databases/$(database)/documents/schedulers/$(calendarId)).data, 'createEvents') &&
+          validEvent() && request.resource.data.createdBy == request.auth.uid;
+        allow update: if validEvent() &&
+          request.resource.data.createdBy == resource.data.createdBy &&
+          (ability(scheduler(calendarId), 'editAll') ||
+            (resource.data.createdBy == request.auth.uid && ability(scheduler(calendarId), 'editOwn')));
+        allow delete: if ability(scheduler(calendarId), 'deleteAll') ||
+          (resource.data.createdBy == request.auth.uid && ability(scheduler(calendarId), 'deleteOwn'));
+      }
+      match /activity/{entry} {
+        allow read: if member(scheduler(calendarId));
+        // Audit records must be written by a trusted server trigger.
+        allow write: if false;
+      }
+    }
+    // Deny other domains in this review configuration. Existing private user
+    // documents mix profile, invitations and entitlements; do not expose them
+    // wholesale to enable contact discovery. See DELIVERY.md.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

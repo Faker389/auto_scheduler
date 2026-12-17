@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_background">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/widget_title" android:textColor="#A99BFF" android:textSize="12sp"/>
+    <TextView android:id="@+id/widget_next"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:textColor="#F5F5F7" android:textSize="14sp" android:maxLines="3"
+        android:ellipsize="end" android:gravity="center_vertical"/>
+    <Button android:id="@+id/widget_mic"
+        android:layout_width="match_parent" android:layout_height="48dp"
+        android:text="@string/widget_speak" android:textSize="12sp"
+        android:contentDescription="@string/widget_speak"
+        android:backgroundTint="#7662FF" android:textColor="#FFFFFF"/>
+</LinearLayout>

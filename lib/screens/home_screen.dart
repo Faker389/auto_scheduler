@@ -1,242 +1,382 @@
-import 'package:flutter/material.dart';
-import 'package:calendar/widgets/base_screen.dart';
-import 'package:calendar/widgets/calendar_screen.dart';
 import 'package:calendar/auth/user_Logged_data.dart';
-import 'package:calendar/database/db_actions.dart';
+import 'package:calendar/database/workspace_store.dart';
+import 'package:calendar/database/widget_bridge.dart';
+import 'package:calendar/screens/workspace_pages.dart';
+import 'package:calendar/screens/workspace_people.dart';
+import 'package:calendar/widgets/ai_chat_screen.dart';
+import 'package:calendar/widgets/workspace_calendar.dart';
+import 'package:calendar/widgets/workspace_components.dart';
+import 'package:calendar/widgets/workspace_event_editor.dart';
+import 'package:calendar/widgets/workspace_onboarding.dart';
+import 'package:flutter/material.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({Key? key}) : super(key: key);
-
+  final int initialPage;
+  const HomeScreen({super.key, this.initialPage = 0});
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _currentCalendarIndex = 0;
-
-  final HiveService _hiveService = HiveService();
-  late String userID;
-  List<String> _calendarNames = [];
-  List<Map<String, dynamic>> _calendars = [];
-  String schedulerId = "";
-  final DbActions _dbActions = DbActions();
-  bool _isLoading = true;
-
-  // Permission variables
-  Map<String, bool> _calendarPermissions = {};
-
+  late final WorkspaceStore _store;
+  late int _page;
+  bool _offeredOnboarding = false;
   @override
   void initState() {
     super.initState();
-    userID = _hiveService.getUserUuid();
-    _loadUserCalendars(userID);
-  }
-
-  Future<void> _loadUserCalendars(String currentUserId) async {
-    setState(() {
-      _isLoading = true;
-    });
-
-    final calendars = await _dbActions.getUserCalendars();
-    if (calendars.isNotEmpty) {
-      // Check permissions for each calendar
-      Map<String, bool> permissions = {};
-
-      for (var calendar in calendars) {
-        final calendarId = calendar['scheduler_id'] as String;
-        final calendarData = await _dbActions.getCalendarById(calendarId);
-
-        if (calendarData != null) {
-          final ownerId = (calendarData['ownerId'] ?? calendarData['ownerID']) as String?;
-          final taskPermission =
-              calendarData['taskPermission'] as List<dynamic>? ?? [];
-
-          // Store if user is owner or has task permission
-          permissions[calendarId] =
-              (ownerId == currentUserId) ||
-              taskPermission.contains(currentUserId);
-        }
-      }
-
-      if (_currentCalendarIndex >= calendars.length) {
-        _currentCalendarIndex = 0;
-      }
-
-      setState(() {
-        schedulerId = calendars[_currentCalendarIndex]['scheduler_id'];
-        _calendars = calendars;
-        _calendarNames =
-            calendars.map((calendar) => calendar['name'] as String).toList();
-        _calendarPermissions = permissions;
-        _isLoading = false;
-      });
-    } else {
-      // No calendars found
-      setState(() {
-        _calendarNames = [];
-        _calendars = [];
-        schedulerId = "";
-        _isLoading = false;
-      });
-    }
-  }
-
-  void _previousCalendar() {
-    if (_calendars.isEmpty) return;
-
-    setState(() {
-      if (_currentCalendarIndex > 0) {
-        _currentCalendarIndex--;
-      } else {
-        _currentCalendarIndex = _calendarNames.length - 1;
-      }
-      schedulerId = _calendars[_currentCalendarIndex]['scheduler_id'];
-    });
-  }
-
-  void _nextCalendar() {
-    if (_calendars.isEmpty) return;
-
-    setState(() {
-      if (_currentCalendarIndex < _calendarNames.length - 1) {
-        _currentCalendarIndex++;
-      } else {
-        _currentCalendarIndex = 0;
-      }
-      schedulerId = _calendars[_currentCalendarIndex]['scheduler_id'];
-    });
-  }
-
-  void _navigateToSchedulerCreation() {
-    Navigator.pushNamed(context, '/scheduler').then((_) {
-      if (mounted) {
-        _loadUserCalendars(userID);
-      }
-    });
+    _page = widget.initialPage;
+    _store = WorkspaceStore(HiveService().getUserUuid())..start();
+    _store.addListener(_syncWidget);
+    WidgetBridge.action.addListener(_widgetAction);
+    WidgetBridge.initialize();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return BaseScreen(
-      title: 'Auto Scheduler',
-      child:
-          _isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : _calendars.isEmpty
-              ? _buildNoCalendarsView()
-              : Column(
-                children: [
-                  // Calendar Navigation
-                  _buildCalendarNavigation(),
-
-                  // Calendar View
-                  Expanded(
-                    child: CalendarScreen(
-                      schedulerId: schedulerId,
-                      calendarName: _calendarNames[_currentCalendarIndex],
-                    ),
-                  ),
-                ],
-              ),
-    );
+  void dispose() {
+    WidgetBridge.action.removeListener(_widgetAction);
+    _store.removeListener(_syncWidget);
+    _store.dispose();
+    super.dispose();
   }
 
-  Widget _buildNoCalendarsView() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.calendar_today, size: 80, color: Colors.grey),
-          const SizedBox(height: 16),
-          Text(
-            'No Schedulers Found',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(color: Colors.grey[700]),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'You don\'t have any calendars yet',
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: Colors.grey[600]),
-          ),
-          const SizedBox(height: 24),
-          ElevatedButton.icon(
-            onPressed: _navigateToSchedulerCreation,
-            icon: const Icon(Icons.add, color: Colors.white),
-            label: const Text('Create New Calendar'),
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            ),
-          ),
-        ],
-      ),
-    );
+  void _syncWidget() {
+    WidgetBridge.update(_store);
+    final launchedFromWidget = WidgetBridge.action.value != null;
+    if (!_store.loading) _widgetAction();
+    if (!_offeredOnboarding &&
+        !_store.loading &&
+        _store.error == null &&
+        !_store.fromCache &&
+        _store.profile.isNotEmpty) {
+      _offeredOnboarding = true;
+      if (_store.profile['onboardingComplete'] != true &&
+          _store.calendars.isEmpty &&
+          !launchedFromWidget) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted)
+            showDialog<int>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => WorkspaceOnboarding(store: _store),
+            ).then((page) {
+              if (mounted && page != null) setState(() => _page = page);
+            });
+        });
+      }
+    }
   }
 
-  Widget _buildCalendarNavigation() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back_ios),
-                onPressed: _previousCalendar,
-              ),
-              Expanded(
-                child: Column(
+  void _widgetAction() {
+    final action = WidgetBridge.action.value;
+    if (!mounted || _store.loading || action == null) return;
+    WidgetBridge.action.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (action == 'voice') {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => AIChatScreen(store: _store, startVoice: true),
+          ),
+        );
+      } else if (action == 'add') {
+        if (_store.calendars.isEmpty) {
+          createWorkspaceCalendar(context, _store);
+        } else {
+          openEventEditor(context, _store);
+        }
+      } else {
+        setState(() => _page = 0);
+      }
+    });
+  }
+
+  void _assistant() => Navigator.push(
+    context,
+    MaterialPageRoute(builder: (_) => AIChatScreen(store: _store)),
+  );
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _store,
+    builder:
+        (context, _) => LayoutBuilder(
+          builder: (context, constraints) {
+            final desktop = constraints.maxWidth >= 900;
+            final titles = [
+              'Calendar',
+              'Calendars',
+              'Inbox',
+              'Profile',
+              'People',
+            ];
+            return Scaffold(
+              body: SafeArea(
+                child: Row(
                   children: [
-                    Text(
-                      _calendarNames.isNotEmpty
-                          ? _calendarNames[_currentCalendarIndex]
-                          : 'No Calendar',
-                      style: Theme.of(context).textTheme.titleMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    if (_calendars.isNotEmpty &&
-                        _calendarPermissions.containsKey(schedulerId))
-                      Container(
-                        margin: const EdgeInsets.only(top: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color:
-                              _calendarPermissions[schedulerId] == true
-                                  ? Colors.green.withOpacity(0.2)
-                                  : Colors.grey.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          _calendarPermissions[schedulerId] == true
-                              ? "Can Edit"
-                              : "View Only",
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color:
-                                _calendarPermissions[schedulerId] == true
-                                    ? Colors.green
-                                    : Colors.grey,
+                    if (desktop) _sidebar(),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: desktop ? 32 : 16,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                if (!desktop) ...[
+                                  Icon(
+                                    Icons.auto_awesome,
+                                    size: 20,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Text(
+                                  desktop ? titles[_page] : 'Auto Scheduler',
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const Spacer(),
+                                if (_store.pendingWrites)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 8),
+                                    child: Text('Syncing…'),
+                                  ),
+                                if (desktop)
+                                  TextButton.icon(
+                                    onPressed: _assistant,
+                                    icon: const Icon(
+                                      Icons.auto_awesome,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Ask assistant'),
+                                  ),
+                                IconButton(
+                                  tooltip:
+                                      'Inbox, ${_store.unreadCount} pending invitations',
+                                  onPressed: () => setState(() => _page = 2),
+                                  icon: Badge(
+                                    isLabelVisible: _store.unreadCount > 0,
+                                    label: Text('${_store.unreadCount}'),
+                                    child: const Icon(Icons.notifications_none),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                          if (_store.error != null)
+                            FeedbackBanner(
+                              message: _store.error!,
+                              onRetry: _store.retry,
+                            ),
+                          if (_store.fromCache && _store.error == null)
+                            const FeedbackBanner(
+                              message:
+                                  'Showing cached data. Changes need a connection to be confirmed.',
+                            ),
+                          Expanded(
+                            child:
+                                _store.loading
+                                    ? const WorkspaceSkeleton()
+                                    : IndexedStack(
+                                      index: _page,
+                                      children: [
+                                        WorkspaceCalendarView(
+                                          store: _store,
+                                          onCreateCalendar:
+                                              () => createWorkspaceCalendar(
+                                                context,
+                                                _store,
+                                              ),
+                                        ),
+                                        WorkspaceCalendarsPage(store: _store),
+                                        WorkspaceInboxPage(store: _store),
+                                        WorkspaceProfilePage(
+                                          store: _store,
+                                          onPeople:
+                                              () => setState(() => _page = 4),
+                                        ),
+                                        WorkspacePeoplePage(store: _store),
+                                      ],
+                                    ),
+                          ),
+                        ],
                       ),
+                    ),
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.arrow_forward_ios),
-                onPressed: _nextCalendar,
+              bottomNavigationBar:
+                  desktop
+                      ? null
+                      : SafeArea(
+                        top: false,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.surface,
+                            border: Border(
+                              top: BorderSide(
+                                color:
+                                    Theme.of(
+                                      context,
+                                    ).colorScheme.outlineVariant,
+                              ),
+                            ),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 8,
+                            horizontal: 4,
+                          ),
+                          child: Row(
+                            children: [
+                              _mobileItem(
+                                0,
+                                Icons.calendar_today_outlined,
+                                'Calendar',
+                              ),
+                              _mobileItem(
+                                1,
+                                Icons.calendar_month_outlined,
+                                'Calendars',
+                              ),
+                              Expanded(
+                                child: Center(
+                                  child: IconButton.filled(
+                                    tooltip: 'Schedule with text or voice',
+                                    onPressed: _assistant,
+                                    style: IconButton.styleFrom(
+                                      minimumSize: const Size(52, 52),
+                                      backgroundColor:
+                                          Theme.of(context).colorScheme.primary,
+                                    ),
+                                    icon: const Icon(Icons.auto_awesome),
+                                  ),
+                                ),
+                              ),
+                              _mobileItem(2, Icons.inbox_outlined, 'Inbox'),
+                              _mobileItem(3, Icons.person_outline, 'Profile'),
+                            ],
+                          ),
+                        ),
+                      ),
+            );
+          },
+        ),
+  );
+
+  Widget _mobileItem(int page, IconData icon, String label) => Expanded(
+    child: Semantics(
+      selected: _page == page,
+      child: InkWell(
+        onTap: () => setState(() => _page = page),
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 52),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                color:
+                    _page == page
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: _page == page ? FontWeight.w700 : FontWeight.w400,
+                  color:
+                      _page == page
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
+                ),
               ),
             ],
           ),
-        ],
+        ),
       ),
-    );
-  }
+    ),
+  );
+
+  Widget _sidebar() => Container(
+    width: 232,
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border(
+        right: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+    ),
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.auto_awesome,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 12),
+              const Text(
+                'Auto Scheduler',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _sideItem(0, Icons.calendar_today_outlined, 'Calendar'),
+        _sideItem(1, Icons.calendar_month_outlined, 'Calendars'),
+        _sideItem(4, Icons.people_outline, 'People'),
+        _sideItem(2, Icons.inbox_outlined, 'Inbox'),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: _assistant,
+          icon: const Icon(Icons.auto_awesome, size: 18),
+          label: const Text('Ask assistant'),
+        ),
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(
+            'Speak it.\nSchedule it.\nShare it.',
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              height: 1.35,
+              letterSpacing: -.5,
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        _sideItem(3, Icons.person_outline, 'Profile & settings'),
+      ],
+    ),
+  );
+
+  Widget _sideItem(int index, IconData icon, String label) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: ListTile(
+      minTileHeight: 52,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      selected: _page == index,
+      selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+      leading: Icon(icon, size: 21),
+      title: Text(label, style: const TextStyle(fontSize: 14)),
+      trailing:
+          index == 2 && _store.unreadCount > 0
+              ? Badge(label: Text('${_store.unreadCount}'))
+              : null,
+      onTap: () => setState(() => _page = index),
+    ),
+  );
 }

@@ -10,6 +10,11 @@ class Event {
   final String calendarName;
   final bool isNotified;
   final String schedulerID;
+  final DateTime? endDate;
+  final bool allDay;
+  final String location;
+  final String createdBy;
+  final int revision;
 
   Event({
     required this.id,
@@ -21,6 +26,11 @@ class Event {
     this.reminderMinutes = 0,
     required this.calendarName,
     required this.schedulerID,
+    this.endDate,
+    this.allDay = false,
+    this.location = '',
+    this.createdBy = '',
+    this.revision = 0,
   });
 
   static Event? fromFirestoreData({
@@ -59,6 +69,14 @@ class Event {
     }
 
     final eventDate = DateTime(year, month, day, hour, minute);
+    if (eventDate.year != year ||
+        eventDate.month != month ||
+        eventDate.day != day)
+      return null;
+    final start =
+        DateTime.tryParse(data['startUtc']?.toString() ?? '')?.toLocal() ??
+        eventDate;
+    final end = DateTime.tryParse(data['endUtc']?.toString() ?? '')?.toLocal();
     final isNotified = data['isNotified'] == true;
     var reminderMinutes = 0;
     if (isNotified) {
@@ -77,15 +95,26 @@ class Event {
     return Event(
       id: id,
       title: data['title']?.toString() ?? 'Untitled event',
-      date: eventDate,
+      date: start,
       comment: data['description']?.toString() ?? '',
       importanceLevel: parseImportanceLevel(data['priority']),
       schedulerID: schedulerID,
       isNotified: isNotified,
       reminderMinutes: reminderMinutes,
       calendarName: calendarName,
+      endDate: end != null && end.isAfter(start) ? end : null,
+      allDay: data['allDay'] == true,
+      location: data['location']?.toString() ?? '',
+      createdBy: data['createdBy']?.toString() ?? '',
+      revision: data['revision'] is num ? (data['revision'] as num).toInt() : 0,
     );
   }
+
+  /// Legacy events have no duration; a 30-minute display slot is not persisted.
+  DateTime get displayEnd => endDate ?? date.add(const Duration(minutes: 30));
+
+  bool overlaps(Event other) =>
+      date.isBefore(other.displayEnd) && displayEnd.isAfter(other.date);
 
   static ImportanceLevel parseImportanceLevel(dynamic value) {
     final normalized = value?.toString().split('.').last.toLowerCase() ?? '';

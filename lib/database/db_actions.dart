@@ -1,6 +1,7 @@
 import 'package:calendar/models/event.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:calendar/auth/user_Logged_data.dart';
+import 'package:calendar/models/calendar_access.dart';
 
 final HiveService _hiveService = HiveService();
 
@@ -93,59 +94,27 @@ class DbActions {
     String schedulerId,
     String userId,
   ) async {
-    try {
-      // Get the scheduler document
-      final schedulerDoc =
-          await firestore.collection('schedulers').doc(schedulerId).get();
-      if (!schedulerDoc.exists) {
-        throw Exception('Calendar not found');
-      }
-
-      final schedulerData = schedulerDoc.data() as Map<String, dynamic>;
-
-      // Remove from pending invitations. pendingRequest is the canonical
-      // field; pendingInvitations is cleaned as well for older documents.
-      List<dynamic> pendingRequests = schedulerData['pendingRequest'] ?? [];
-      List<dynamic> pendingInvitations =
-          schedulerData['pendingInvitations'] ?? [];
-      List<dynamic> taskPermission = schedulerData['taskPermission'] ?? [];
-      List<dynamic> peoplePermission = schedulerData['peoplePermission'] ?? [];
-      pendingRequests.remove(userId);
-      pendingInvitations.remove(userId);
-      taskPermission.remove(userId);
-      peoplePermission.remove(userId);
-
-      // Update the scheduler document
-      await firestore.collection('schedulers').doc(schedulerId).update({
-        'pendingRequest': pendingRequests,
-        'pendingInvitations': pendingInvitations,
-        'taskPermission': taskPermission,
-        'peoplePermission': peoplePermission,
-      });
-
-      // Also remove from the user's calendar invitations
-      final userDoc = await firestore.collection('users').doc(userId).get();
-      if (userDoc.exists) {
-        final userData = userDoc.data() as Map<String, dynamic>;
-        List<dynamic> calendarInvitations =
-            userData['calendarInvitations'] ?? [];
-
-        // Find and remove the invitation for this calendar
-        calendarInvitations.removeWhere(
-          (invitation) =>
-              invitation is Map<String, dynamic> &&
-              invitation['schedulerId'] == schedulerId,
-        );
-
-        // Update the user document
-        await firestore.collection('users').doc(userId).update({
-          'calendarInvitations': calendarInvitations,
+    final calendarRef = firestore.collection('schedulers').doc(schedulerId);
+    final userRef = firestore.collection('users').doc(userId);
+    await firestore.runTransaction((tx) async {
+      final calendar = await tx.get(calendarRef);
+      final user = await tx.get(userRef);
+      if (calendar.exists) {
+        tx.update(calendarRef, {
+          'pendingRequest': FieldValue.arrayRemove([userId]),
+          'pendingInvitations': FieldValue.arrayRemove([userId]),
         });
       }
-    } catch (e) {
-      print('Error canceling calendar invitation: $e');
-      throw e;
-    }
+      if (user.exists) {
+        final invitations = List<dynamic>.from(
+          user.data()?['calendarInvitations'] as List? ?? [],
+        );
+        invitations.removeWhere(
+          (item) => item is Map && item['schedulerId'] == schedulerId,
+        );
+        tx.update(userRef, {'calendarInvitations': invitations});
+      }
+    });
   }
 
   Future<void> updateCalendarPermissions(
@@ -171,68 +140,47 @@ class DbActions {
   }
 
   Future<void> deleteCalendar(String schedulerId) async {
-    try {
-      // Get members before deleting to update their user documents
-      final schedulerDoc =
-          await firestore.collection('schedulers').doc(schedulerId).get();
-      if (schedulerDoc.exists) {
-        final schedulerData = schedulerDoc.data() as Map<String, dynamic>;
-        final members = schedulerData['members'] as List<dynamic>? ?? [];
-        final pendingRequests =
-            schedulerData['pendingRequest'] as List<dynamic>? ?? [];
-        final pendingInvitations =
-            schedulerData['pendingInvitations'] as List<dynamic>? ?? [];
-        final pendingUserIds = <String>{
-          ...pendingRequests.map((id) => id.toString()),
-          ...pendingInvitations.map((id) => id.toString()),
-        };
-
-        // Remove scheduler from all members' schedulers arrays
-        for (var memberId in members) {
-          await _removeSchedulerFromUser(memberId.toString(), schedulerId);
-        }
-
-        // Remove outstanding invitations for the deleted calendar
-        for (var pendingUserId in pendingUserIds) {
-          final userDoc =
-              await firestore.collection('users').doc(pendingUserId).get();
-          if (userDoc.exists) {
-            final userData = userDoc.data() as Map<String, dynamic>;
-            final calendarInvitations =
-                userData['calendarInvitations'] is List
-                    ? List<dynamic>.from(
-                      userData['calendarInvitations'] as List,
-                    )
-                    : <dynamic>[];
-            calendarInvitations.removeWhere(
-              (invitation) =>
-                  invitation is Map && invitation['schedulerId'] == schedulerId,
-            );
-            await firestore.collection('users').doc(pendingUserId).update({
-              'calendarInvitations': calendarInvitations,
-            });
-          }
-        }
-      }
-
-      // Delete the scheduler document
-      await firestore.collection('schedulers').doc(schedulerId).delete();
-
-      // Delete all events in this calendar
-      final eventsSnapshot =
-          await firestore
-              .collection('schedulers')
-              .doc(schedulerId)
-              .collection('events')
-              .get();
-
-      for (var doc in eventsSnapshot.docs) {
-        await doc.reference.delete();
-      }
-    } catch (e) {
-      print('Error deleting calendar: $e');
-      throw e;
+    final ref = firestore.collection('schedulers').doc(schedulerId);
+    final calendar = await ref.get();
+    if (!calendar.exists) return;
+    final data = calendar.data()!;
+    if ((data['ownerId'] ?? data['ownerID']) != userId) {
+      throw StateError('Only the owner can delete a calendar.');
     }
+    final events = await ref.collection('events').limit(401).get();
+    final userIds = <String>{
+      userId,
+      ...(data['members'] as List? ?? []).map((e) => '$e'),
+      ...(data['pendingRequest'] as List? ?? []).map((e) => '$e'),
+      ...(data['pendingInvitations'] as List? ?? []).map((e) => '$e'),
+    };
+    if (events.docs.length > 400 ||
+        events.docs.length + userIds.length + 1 > 450) {
+      throw StateError(
+        'This calendar needs server-side deletion because of its size. Archive it to hide it safely.',
+      );
+    }
+    final batch = firestore.batch();
+    for (final id in userIds) {
+      final user = await firestore.collection('users').doc(id).get();
+      if (!user.exists) continue;
+      final invites =
+          (user.data()?['calendarInvitations'] as List? ?? [])
+              .where(
+                (item) => item is Map && item['schedulerId'] == schedulerId,
+              )
+              .toList();
+      batch.update(user.reference, {
+        'schedulers': FieldValue.arrayRemove([schedulerId]),
+        if (invites.isNotEmpty)
+          'calendarInvitations': FieldValue.arrayRemove(invites),
+      });
+    }
+    for (final event in events.docs) {
+      batch.delete(event.reference);
+    }
+    batch.delete(ref);
+    await batch.commit();
   }
 
   Future<String> addEvent(
@@ -343,38 +291,42 @@ class DbActions {
     final friendRef = firestore.collection('users').doc(friendId);
     final schedulerRef = firestore.collection('schedulers').doc(schedulerId);
 
-    final friendDoc = await friendRef.get();
-    if (!friendDoc.exists) {
-      throw Exception('Invited user does not exist');
-    }
-
-    final friendData = friendDoc.data() as Map<String, dynamic>;
-    final List<dynamic> calendarInvitations =
-        friendData['calendarInvitations'] is List
-            ? List<dynamic>.from(friendData['calendarInvitations'] as List)
-            : <dynamic>[];
-
-    final alreadyInvited = calendarInvitations.any(
-      (invitation) =>
-          invitation is Map && invitation['schedulerId'] == schedulerId,
-    );
-
-    if (!alreadyInvited) {
-      calendarInvitations.add({
-        'schedulerId': schedulerId,
-        'calendarName': calendarName,
-        'invitedBy': inviterId,
-        'inviterName': inviterName,
-        'timestamp': DateTime.now().toIso8601String(),
+    await firestore.runTransaction((tx) async {
+      final friend = await tx.get(friendRef);
+      final calendar = await tx.get(schedulerRef);
+      final data = calendar.data() ?? {};
+      final access = CalendarAccess.fromData(data, userId);
+      if (inviterId != userId ||
+          !access.isMember ||
+          (!access.allows(CalendarAbility.inviteMembers) &&
+              !(data['peoplePermission'] as List? ?? []).contains(userId))) {
+        throw StateError('You no longer have permission to invite members.');
+      }
+      if (!friend.exists || friend.data()?['allowInvitations'] == false) {
+        throw StateError('This person is not available for invitations.');
+      }
+      if ((data['members'] as List? ?? []).contains(friendId)) {
+        throw StateError('This person already belongs to the calendar.');
+      }
+      final invitations = List<dynamic>.from(
+        friend.data()?['calendarInvitations'] as List? ?? [],
+      );
+      if (!invitations.any(
+        (item) => item is Map && item['schedulerId'] == schedulerId,
+      )) {
+        invitations.add({
+          'schedulerId': schedulerId,
+          'calendarName': data['name'] ?? calendarName,
+          'invitedBy': inviterId,
+          'inviterName': inviterName,
+          'timestamp': DateTime.now().toIso8601String(),
+        });
+      }
+      tx.update(friendRef, {'calendarInvitations': invitations});
+      tx.update(schedulerRef, {
+        'pendingRequest': FieldValue.arrayUnion([friendId]),
       });
-    }
-
-    final batch = firestore.batch();
-    batch.update(friendRef, {'calendarInvitations': calendarInvitations});
-    batch.update(schedulerRef, {
-      'pendingRequest': FieldValue.arrayUnion([friendId]),
     });
-    await batch.commit();
   }
 
   Future<bool> acceptCalendarInvitation(
@@ -382,95 +334,38 @@ class DbActions {
     String userId,
   ) async {
     try {
-      // Get the scheduler document
-      final schedulerDoc =
-          await firestore.collection('schedulers').doc(schedulerId).get();
-      if (!schedulerDoc.exists) {
-        return false;
-      }
-
-      final schedulerData = schedulerDoc.data() as Map<String, dynamic>;
-
-      // Check if user is in pending requests. pendingRequest is canonical;
-      // pendingInvitations is accepted for older documents.
-      List<dynamic> pendingRequests = schedulerData['pendingRequest'] ?? [];
-      List<dynamic> pendingInvitations =
-          schedulerData['pendingInvitations'] ?? [];
-      if (!pendingRequests.contains(userId) &&
-          !pendingInvitations.contains(userId)) {
-        return false; // User not invited
-      }
-
-      // Remove from pending requests
-      pendingRequests.remove(userId);
-      pendingInvitations.remove(userId);
-
-      // Add to members
-      List<dynamic> members = schedulerData['members'] ?? [];
-      if (!members.contains(userId)) {
-        members.add(userId);
-      }
-
-      // Update the scheduler document
-      await firestore.collection('schedulers').doc(schedulerId).update({
-        'members': members,
-        'pendingRequest': pendingRequests,
-        'pendingInvitations': pendingInvitations,
-      });
-
-      // Add scheduler to user's schedulers array
-      await _addSchedulerToUser(userId, schedulerId);
-
-      // Remove from user's calendar invitations
-      final userDoc = await firestore.collection('users').doc(userId).get();
-      if (userDoc.exists) {
-        final userData = userDoc.data() as Map<String, dynamic>;
-        List<dynamic> calendarInvitations =
-            userData['calendarInvitations'] ?? [];
-
-        // Find and remove the invitation for this calendar
-        calendarInvitations.removeWhere(
-          (invitation) =>
-              invitation is Map<String, dynamic> &&
-              invitation['schedulerId'] == schedulerId,
+      final calendarRef = firestore.collection('schedulers').doc(schedulerId);
+      final userRef = firestore.collection('users').doc(userId);
+      return await firestore.runTransaction((tx) async {
+        final calendar = await tx.get(calendarRef);
+        final user = await tx.get(userRef);
+        if (!calendar.exists || !user.exists) return false;
+        final data = calendar.data()!;
+        final pending = [
+          ...data['pendingRequest'] as List? ?? [],
+          ...data['pendingInvitations'] as List? ?? [],
+        ];
+        if (!pending.contains(userId)) return false;
+        final invitations = List<dynamic>.from(
+          user.data()?['calendarInvitations'] as List? ?? [],
         );
-
-        // Update the user document
-        await firestore.collection('users').doc(userId).update({
-          'calendarInvitations': calendarInvitations,
+        invitations.removeWhere(
+          (item) => item is Map && item['schedulerId'] == schedulerId,
+        );
+        tx.update(calendarRef, {
+          'members': FieldValue.arrayUnion([userId]),
+          'pendingRequest': FieldValue.arrayRemove([userId]),
+          'pendingInvitations': FieldValue.arrayRemove([userId]),
         });
-      }
-
-      // Invalidate caches
-
-      return true;
+        tx.update(userRef, {
+          'schedulers': FieldValue.arrayUnion([schedulerId]),
+          'calendarInvitations': invitations,
+        });
+        return true;
+      });
     } catch (e) {
       print('Error accepting calendar invitation: $e');
       return false;
-    }
-  }
-
-  Future<void> _removeSchedulerFromUser(
-    String userId,
-    String schedulerId,
-  ) async {
-    try {
-      final userDoc = await firestore.collection('users').doc(userId).get();
-
-      if (userDoc.exists) {
-        final userData = userDoc.data() as Map<String, dynamic>;
-        List<dynamic> schedulers =
-            userData['schedulers'] as List<dynamic>? ?? [];
-
-        if (schedulers.contains(schedulerId)) {
-          schedulers.remove(schedulerId);
-          await firestore.collection('users').doc(userId).update({
-            'schedulers': schedulers,
-          });
-        }
-      }
-    } catch (e) {
-      print('Error removing scheduler from user: $e');
     }
   }
 
@@ -567,41 +462,38 @@ class DbActions {
   }
 
   Future<void> removeCalendarMember(String schedulerId, String userId) async {
-    try {
-      // Get the scheduler document
-      final schedulerDoc =
-          await firestore.collection('schedulers').doc(schedulerId).get();
-      if (!schedulerDoc.exists) {
-        throw Exception('Calendar not found');
+    final ref = firestore.collection('schedulers').doc(schedulerId);
+    final userRef = firestore.collection('users').doc(userId);
+    await firestore.runTransaction((tx) async {
+      final calendar = await tx.get(ref);
+      final user = await tx.get(userRef);
+      final data = calendar.data() ?? {};
+      final actor = CalendarAccess.fromData(data, this.userId);
+      final target = CalendarAccess.fromData(data, userId);
+      if (target.role == CalendarRole.owner ||
+          (userId != this.userId &&
+              (!actor.allows(CalendarAbility.managePermissions) ||
+                  (target.role == CalendarRole.admin &&
+                      actor.role != CalendarRole.owner)))) {
+        throw StateError('You cannot remove this calendar member.');
       }
-
-      final schedulerData = schedulerDoc.data() as Map<String, dynamic>;
-
-      // Remove from members
-      List<dynamic> members = schedulerData['members'] ?? [];
-      members.remove(userId);
-
-      // Remove from permissions
-      List<dynamic> taskPermission = schedulerData['taskPermission'] ?? [];
-      taskPermission.remove(userId);
-
-      List<dynamic> peoplePermission = schedulerData['peoplePermission'] ?? [];
-      peoplePermission.remove(userId);
-
-      // Update the scheduler document
-      await firestore.collection('schedulers').doc(schedulerId).update({
-        'members': members,
-        'taskPermission': taskPermission,
-        'peoplePermission': peoplePermission,
+      final roles = Map<String, dynamic>.from(data['roles'] as Map? ?? {})
+        ..remove(userId);
+      final overrides = Map<String, dynamic>.from(
+        data['permissionOverrides'] as Map? ?? {},
+      )..remove(userId);
+      tx.update(ref, {
+        'members': FieldValue.arrayRemove([userId]),
+        'taskPermission': FieldValue.arrayRemove([userId]),
+        'peoplePermission': FieldValue.arrayRemove([userId]),
+        'roles': roles,
+        'permissionOverrides': overrides,
+        'memberChangeTarget': userId,
       });
-
-      // Remove scheduler from user's schedulers array
-      await _removeSchedulerFromUser(userId, schedulerId);
-
-      // Invalidate caches
-    } catch (e) {
-      print('Error removing calendar member: $e');
-      throw e;
-    }
+      if (user.exists)
+        tx.update(userRef, {
+          'schedulers': FieldValue.arrayRemove([schedulerId]),
+        });
+    });
   }
 }

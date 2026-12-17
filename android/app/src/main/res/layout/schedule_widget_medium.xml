@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_background">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/widget_title" android:textColor="#A99BFF" android:textSize="12sp"/>
+    <TextView android:id="@+id/widget_next"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:textColor="#F5F5F7" android:textSize="16sp"
+        android:maxLines="2" android:ellipsize="end"/>
+    <TextView android:id="@+id/widget_agenda"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginTop="8dp" android:textColor="#A1A1AA" android:textSize="12sp"
+        android:maxLines="4" android:ellipsize="end"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp"
+        android:orientation="horizontal">
+        <Button android:id="@+id/widget_mic"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp"
+            android:text="@string/widget_speak" android:backgroundTint="#7662FF" android:textColor="#FFFFFF"/>
+        <Button android:id="@+id/widget_add"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp"
+            android:layout_marginStart="8dp" android:text="@string/widget_add"
+            android:backgroundTint="#30323E" android:textColor="#F5F5F7"/>
+    </LinearLayout>
+</LinearLayout>

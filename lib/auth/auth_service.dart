@@ -1,5 +1,6 @@
 import 'package:calendar/auth/user_Logged_data.dart';
 import 'package:calendar/database/db_actions.dart';
+import 'package:calendar/database/widget_bridge.dart';
 import 'package:calendar/firebase_options.dart';
 import 'package:desktop_webview_auth/desktop_webview_auth.dart';
 import 'package:desktop_webview_auth/google.dart';
@@ -185,6 +186,7 @@ class AuthService {
     }
 
     await FirebaseAuth.instance.signOut();
+    await WidgetBridge.clear();
     await HiveService().clearUserData();
   }
 }

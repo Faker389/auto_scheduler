@@ -25,7 +25,7 @@ android {
     defaultConfig {
         applicationId = "com.example.calendar"
         // Firebase Auth and Google Sign-In require Android 6.0 (API 23) or newer.
-        minSdk = flutter.minSdkVersion
+        minSdk = 23
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

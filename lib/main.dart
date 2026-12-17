@@ -1,7 +1,6 @@
 import 'package:calendar/auth/auth_service.dart';
 import 'package:calendar/auth/loginPage.dart';
 import 'package:calendar/firebase_options.dart';
-import 'package:calendar/screens/friend_screen.dart';
 import 'package:calendar/screens/help_screen.dart';
 import 'package:calendar/screens/home_screen.dart';
 import 'package:calendar/theme/app_theme.dart';
@@ -9,15 +8,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:calendar/auth/user_Logged_data.dart';
-import 'package:calendar/screens/account_screen.dart';
 import 'package:calendar/screens/payment_screen.dart';
-import 'package:calendar/screens/scheduler_manager_screen.dart';
-import 'package:calendar/screens/notification_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await HiveService.initHive();
+  AppTheme.restore();
   runApp(const MyApp());
 }
 
@@ -26,21 +23,28 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Auto Scheduler',
-      theme: AppTheme.darkTheme,
-      home: const AuthWrapper(),
-      routes: {
-        '/home': (context) => const HomeScreen(),
-        '/login': (context) => const LoginScreen(),
-        '/account': (context) => const AccountPage(),
-        '/biling': (context) => const PaymentPage(),
-        '/billing': (context) => const PaymentPage(),
-        '/scheduler': (context) => const SchedulerManagerPage(),
-        '/friends': (context) => const FriendsPage(),
-        '/notifications': (context) => const NotificationsPage(),
-        '/help': (context) => const HelpScreen(),
-      },
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: AppTheme.mode,
+      builder:
+          (context, mode, _) => MaterialApp(
+            title: 'Auto Scheduler',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: mode,
+            home: const AuthWrapper(),
+            routes: {
+              '/home': (context) => const HomeScreen(),
+              '/login': (context) => const LoginScreen(),
+              '/account': (context) => const HomeScreen(initialPage: 3),
+              '/biling': (context) => const PaymentPage(),
+              '/billing': (context) => const PaymentPage(),
+              '/scheduler': (context) => const HomeScreen(initialPage: 1),
+              '/friends': (context) => const HomeScreen(initialPage: 4),
+              '/notifications': (context) => const HomeScreen(initialPage: 2),
+              '/help': (context) => const HelpScreen(),
+            },
+          ),
     );
   }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_title">AUTO SCHEDULER</string>
+    <string name="widget_description">Next event, agenda and voice scheduling. Open the app to sync.</string>
+    <string name="widget_speak">Speak a plan</string>
+    <string name="widget_add">New event</string>
+</resources>
