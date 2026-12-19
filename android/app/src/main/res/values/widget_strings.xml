@@ -1,7 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_title">AUTO SCHEDULER</string>
-    <string name="widget_description">Next event, agenda and voice scheduling. Open the app to sync.</string>
+    <string name="widget_description">Resizable month calendar. Switch calendars, browse months and tap a day. Open the app to sync.</string>
+    <string name="widget_calendar_title">Calendar</string>
+    <string name="widget_capture_title">Quick schedule</string>
+    <string name="widget_capture_description">Tap to type or speak a plan, then review and save an event.</string>
+    <string name="widget_all_calendars">All calendars</string>
+    <string name="widget_prompt">Plan something…</string>
+    <string name="widget_type_description">Open scheduling text input</string>
+    <string name="widget_send_description">Open scheduling input to send a request</string>
+    <string name="widget_previous_month">Previous month</string>
+    <string name="widget_next_month">Next month</string>
+    <string name="widget_today">Return to current month</string>
+    <string name="widget_no_events">No upcoming events in this month’s preview</string>
+    <string name="widget_sign_in">Open Auto Scheduler to sign in and sync</string>
+    <string name="widget_enable_details">Enable widget details in Profile to see your calendars</string>
+    <string name="widget_mon">M</string>
+    <string name="widget_tue">T</string>
+    <string name="widget_wed">W</string>
+    <string name="widget_thu">T</string>
+    <string name="widget_fri">F</string>
+    <string name="widget_sat">S</string>
+    <string name="widget_sun">S</string>
     <string name="widget_speak">Speak a plan</string>
     <string name="widget_add">New event</string>
 </resources>

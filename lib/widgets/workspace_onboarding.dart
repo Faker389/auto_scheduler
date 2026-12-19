@@ -173,7 +173,8 @@ class _WorkspaceOnboardingState extends State<WorkspaceOnboarding> {
                 const SizedBox(height: 24),
                 const Text(
                   'Add a widget from your Android home screen: long-press an empty area, '
-                  'choose Widgets, then Auto Scheduler. Resize it to see your agenda.',
+                  'choose Widgets, then Auto Scheduler. Choose Calendar or Quick schedule. '
+                  'Enable calendar details in Profile, then resize the calendar to see your agenda.',
                 ),
               ],
               const SizedBox(height: 16),

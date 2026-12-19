@@ -12,7 +12,9 @@ import 'package:flutter/material.dart';
 
 class HomeScreen extends StatefulWidget {
   final int initialPage;
-  const HomeScreen({super.key, this.initialPage = 0});
+  @visibleForTesting
+  final WorkspaceStore? debugStore;
+  const HomeScreen({super.key, this.initialPage = 0, this.debugStore});
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
@@ -21,11 +23,16 @@ class _HomeScreenState extends State<HomeScreen> {
   late final WorkspaceStore _store;
   late int _page;
   bool _offeredOnboarding = false;
+  String? _widgetCalendarId;
+  DateTime? _widgetDate;
+  int _widgetNavigation = 0;
   @override
   void initState() {
     super.initState();
     _page = widget.initialPage;
-    _store = WorkspaceStore(HiveService().getUserUuid())..start();
+    _store =
+        widget.debugStore ??
+        (WorkspaceStore(HiveService().getUserUuid())..start());
     _store.addListener(_syncWidget);
     WidgetBridge.action.addListener(_widgetAction);
     WidgetBridge.initialize();
@@ -72,23 +79,35 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetBridge.action.value = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (action == 'voice') {
+      if (action.action == 'voice' || action.action == 'capture') {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => AIChatScreen(store: _store, startVoice: true),
+            builder:
+                (_) => AIChatScreen(
+                  store: _store,
+                  startVoice: action.action == 'voice',
+                  focusInput: action.action == 'capture',
+                ),
           ),
         );
-      } else if (action == 'add') {
+      } else if (action.action == 'add') {
         if (_store.calendars.isEmpty) {
           createWorkspaceCalendar(context, _store);
         } else {
-          openEventEditor(context, _store);
+          openEventEditor(context, _store, calendarId: action.calendarId);
         }
       } else {
-        setState(() => _page = 0);
+        setState(() {
+          _page = 0;
+          _widgetCalendarId = action.calendarId;
+          _widgetDate = action.date;
+          _widgetNavigation++;
+        });
       }
     });
+    // Native method calls can arrive while Flutter has no scheduled frame.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _assistant() => Navigator.push(
@@ -185,7 +204,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                       index: _page,
                                       children: [
                                         WorkspaceCalendarView(
+                                          key: ValueKey(_widgetNavigation),
                                           store: _store,
+                                          initialCalendarId: _widgetCalendarId,
+                                          initialDate: _widgetDate,
                                           onCreateCalendar:
                                               () => createWorkspaceCalendar(
                                                 context,
@@ -243,16 +265,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                 'Calendars',
                               ),
                               Expanded(
-                                child: Center(
-                                  child: IconButton.filled(
-                                    tooltip: 'Schedule with text or voice',
-                                    onPressed: _assistant,
-                                    style: IconButton.styleFrom(
-                                      minimumSize: const Size(52, 52),
-                                      backgroundColor:
-                                          Theme.of(context).colorScheme.primary,
+                                child: SizedBox(
+                                  height: 52,
+                                  child: Center(
+                                    child: IconButton.filled(
+                                      tooltip: 'Schedule with text or voice',
+                                      onPressed: _assistant,
+                                      style: IconButton.styleFrom(
+                                        minimumSize: const Size(52, 52),
+                                        backgroundColor:
+                                            Theme.of(
+                                              context,
+                                            ).colorScheme.primary,
+                                      ),
+                                      icon: const Icon(Icons.auto_awesome),
                                     ),
-                                    icon: const Icon(Icons.auto_awesome),
                                   ),
                                 ),
                               ),

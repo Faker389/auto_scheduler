@@ -11,9 +11,30 @@ class SchedulingService {
 
   Future<List<SchedulingProposal>> interpret(
     String input,
-    WorkspaceStore store,
-  ) async {
-    if (!connected) return QuickScheduleParser.parse(input, DateTime.now());
+    WorkspaceStore store, {
+    String? defaultCalendarId,
+  }) async {
+    final allowed =
+        store.calendars
+            .where(
+              (c) =>
+                  c.data['archived'] != true &&
+                  c.access(store.uid).allows(CalendarAbility.createEvents),
+            )
+            .toList();
+    if (allowed.isEmpty) {
+      throw const FormatException(
+        'Create or join a calendar you can edit before scheduling an event.',
+      );
+    }
+    if (!connected) {
+      return QuickScheduleParser.parse(
+        input,
+        DateTime.now(),
+        calendars: {for (final calendar in allowed) calendar.id: calendar.name},
+        defaultCalendarId: defaultCalendarId,
+      );
+    }
     final uri = Uri.parse(endpoint);
     if (uri.scheme != 'https')
       throw const FormatException('The scheduling service requires HTTPS.');
@@ -22,12 +43,6 @@ class SchedulingService {
       throw const FormatException(
         'Sign in again to use the scheduling service.',
       );
-    final allowed =
-        store.calendars
-            .where(
-              (c) => c.access(store.uid).allows(CalendarAbility.createEvents),
-            )
-            .toList();
     final response = await http
         .post(
           uri,
@@ -39,6 +54,7 @@ class SchedulingService {
             'input': input,
             'now': DateTime.now().toIso8601String(),
             'utcOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes,
+            'defaultCalendarId': defaultCalendarId,
             'calendars':
                 allowed.map((c) => {'id': c.id, 'name': c.name}).toList(),
           }),

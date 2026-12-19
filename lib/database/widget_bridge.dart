@@ -1,87 +1,147 @@
+import 'dart:convert';
 import 'package:calendar/database/workspace_store.dart';
+import 'package:calendar/models/calendar_access.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
+
+class WidgetLaunchAction {
+  final String action;
+  final String? calendarId;
+  final DateTime? date;
+  const WidgetLaunchAction(this.action, {this.calendarId, this.date});
+
+  static WidgetLaunchAction? fromNative(dynamic value) {
+    // Older installed binaries returned just the action string.
+    if (value is String) return WidgetLaunchAction(value);
+    if (value is! Map || value['action'] is! String) return null;
+    final id = value['calendarId'];
+    return WidgetLaunchAction(
+      value['action'] as String,
+      calendarId: id is String && id.isNotEmpty ? id : null,
+      date: DateTime.tryParse('${value['date']}'),
+    );
+  }
+}
 
 class WidgetBridge {
   static const _channel = MethodChannel('auto_scheduler/widgets');
-  static final action = ValueNotifier<String?>(null);
+  static final action = ValueNotifier<WidgetLaunchAction?>(null);
   static String? _lastSnapshot;
+  static Future<void> _writes = Future.value();
   static bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static Future<void> initialize() async {
     if (!supported) return;
+    _lastSnapshot = null;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'widgetAction') {
-        action.value = await _channel.invokeMethod<String>('takeLaunchAction');
+        await _takeAction();
       }
     });
+    await _takeAction();
+  }
+
+  static Future<void> _takeAction() async {
     try {
-      final pending = await _channel.invokeMethod<String>('takeLaunchAction');
+      final pending = WidgetLaunchAction.fromNative(
+        await _channel.invokeMethod<dynamic>('takeLaunchAction'),
+      );
       if (pending != null) action.value = pending;
+    } on PlatformException {
+      // A widget handoff must not prevent the workspace from opening.
     } on MissingPluginException {
       /* Older native binary: no widget channel. */
     }
   }
 
-  static Future<void> update(WorkspaceStore store) async {
-    if (!supported) return;
+  @visibleForTesting
+  static Map<String, dynamic> snapshot(WorkspaceStore store) {
     final shareDetails =
         store.profile['widgetEventDetails'] == true && store.error == null;
     final hidden = store.profile['hiddenCalendars'] as List? ?? [];
     final visible =
         store.calendars
-            .where((c) => c.data['archived'] != true)
-            .map((c) => c.id)
-            .toSet();
-    final upcoming =
-        store.events
             .where(
-              (event) =>
-                  !hidden.contains(event.schedulerID) &&
-                  visible.contains(event.schedulerID) &&
-                  event.displayEnd.isAfter(DateTime.now()),
+              (c) =>
+                  shareDetails &&
+                  !hidden.contains(c.id) &&
+                  c.data['archived'] != true &&
+                  c.access(store.uid).allows(CalendarAbility.viewDetails),
             )
-            .take(3)
             .toList();
-    final title =
-        shareDetails
-            ? upcoming.isEmpty
-                ? 'No upcoming events'
-                : '${DateFormat('EEE HH:mm').format(upcoming.first.date)} · ${upcoming.first.title}'
-            : 'Speak it. Schedule it. Share it.';
-    final agenda =
-        shareDetails
-            ? '${upcoming.skip(1).map((e) => '${DateFormat('EEE HH:mm').format(e.date)} · ${e.title}').join('\n')}\nOpen to refresh your schedule'
-            : 'Enable event details in Profile to show your agenda here.';
-    final snapshot = '$title\n$agenda';
-    if (_lastSnapshot == snapshot) return;
+    final ids = visible.map((c) => c.id).toSet();
+    final events =
+        store.events.where((event) => ids.contains(event.schedulerID)).toList();
+    // Bound the persisted preview, favoring events nearest today.
+    final now = DateTime.now();
+    events.sort(
+      (a, b) =>
+          a.date.difference(now).abs().compareTo(b.date.difference(now).abs()),
+    );
+    return {
+      'signedIn': store.uid.isNotEmpty,
+      'shareDetails': shareDetails,
+      'fromCache': store.fromCache,
+      'syncError': store.error != null,
+      'limited': events.length > 500,
+      'calendars': [
+        for (final calendar in visible)
+          {'id': calendar.id, 'name': calendar.name},
+      ],
+      'events': [
+        for (final event in events.take(500))
+          {
+            'calendarId': event.schedulerID,
+            'title': event.title,
+            'start': event.date.millisecondsSinceEpoch,
+            'end': event.displayEnd.millisecondsSinceEpoch,
+            'allDay': event.allDay,
+          },
+      ],
+    };
+  }
+
+  static Future<void> update(WorkspaceStore store) {
+    if (!supported) return Future.value();
+    return _write(store.uid, jsonEncode(snapshot(store)));
+  }
+
+  static Future<void> _write(String uid, String snapshot) {
+    // Serialize updates so sign-out/privacy changes cannot be overtaken by an
+    // older in-flight snapshot.
+    _writes = _writes.then((_) async {
+      final signature = '$uid:$snapshot';
+      if (_lastSnapshot == signature) return;
+      try {
+        await _channel.invokeMethod<void>('update', {
+          'uid': uid,
+          'snapshot': snapshot,
+        });
+        _lastSnapshot = signature;
+      } on PlatformException {
+        /* Widget failure must not interrupt calendar sync. */
+      } on MissingPluginException {
+        /* Older native binary. */
+      }
+    });
+    return _writes;
+  }
+
+  static Future<bool> pin(String kind) async {
+    if (!supported) return false;
     try {
-      await _channel.invokeMethod<void>('update', {
-        'title': title,
-        'agenda': agenda,
-      });
-      _lastSnapshot = snapshot;
+      return await _channel.invokeMethod<bool>('pin', {'kind': kind}) ?? false;
     } on PlatformException {
-      /* Widget failure must not interrupt calendar sync. */
+      return false;
     } on MissingPluginException {
-      /* Older native binary. */
+      return false;
     }
   }
 
   static Future<void> clear() async {
     if (!supported) return;
     _lastSnapshot = null;
-    try {
-      await _channel.invokeMethod<void>('update', {
-        'title': 'Sign in to see your schedule',
-        'agenda': '',
-      });
-    } on PlatformException {
-      /* Native storage is unavailable. */
-    } on MissingPluginException {
-      /* Older native binary. */
-    }
+    await _write('', '{}');
   }
 }

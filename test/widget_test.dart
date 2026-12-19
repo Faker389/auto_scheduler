@@ -4,11 +4,14 @@ import 'package:calendar/models/icalendar_export.dart';
 import 'package:calendar/models/calendar_access.dart';
 import 'package:calendar/models/scheduling_request.dart';
 import 'package:calendar/database/workspace_store.dart';
+import 'package:calendar/database/widget_bridge.dart';
+import 'package:calendar/widgets/ai_chat_screen.dart';
 import 'package:calendar/theme/app_theme.dart';
 import 'package:calendar/widgets/workspace_calendar.dart';
 import 'package:calendar/widgets/workspace_event_editor.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -48,6 +51,45 @@ void main() {
   });
   group('Scheduling proposals', () {
     final now = DateTime(2026, 12, 17, 12);
+    test(
+      'resolves named calendars and keeps the selected calendar as fallback',
+      () {
+        final proposals = QuickScheduleParser.parse(
+          'Meeting tomorrow at 10am for 30 minutes in Work calendar; '
+          'Dinner Friday at 6pm',
+          now,
+          calendars: {'work': 'Work', 'personal': 'Personal'},
+          defaultCalendarId: 'personal',
+        );
+        expect(proposals[0].calendarId, 'work');
+        expect(proposals[0].title, 'Meeting');
+        expect(proposals[0].end.difference(proposals[0].start).inMinutes, 30);
+        expect(proposals[1].calendarId, 'personal');
+        expect(
+          QuickScheduleParser.parse(
+            'Meeting tomorrow at 10am in the work calendar.',
+            now,
+            calendars: {'work': 'Work'},
+          ).single.calendarId,
+          'work',
+        );
+      },
+    );
+    test('unknown or duplicate calendar names require clarification', () {
+      for (final calendars in [
+        {'personal': 'Personal'},
+        {'work1': 'Work', 'work2': 'Work'},
+      ]) {
+        expect(
+          () => QuickScheduleParser.parse(
+            'Meeting tomorrow at 10am in Work calendar',
+            now,
+            calendars: calendars,
+          ),
+          throwsFormatException,
+        );
+      }
+    });
     test('extracts multiple explicit events across year boundaries', () {
       final proposals = QuickScheduleParser.parse(
         'Gym tomorrow at 7am for 1 hour; Dentist Friday at 10am for 30 minutes; Dinner 2027-01-01 at 18:00',
@@ -91,6 +133,100 @@ void main() {
       },
     );
   });
+
+  test('widget preview honors opt-in, hidden calendars and access loss', () {
+    final store = _FixtureStore();
+    addTearDown(store.dispose);
+    expect(WidgetBridge.snapshot(store)['events'], isEmpty);
+    store.profile['widgetEventDetails'] = true;
+    final preview = WidgetBridge.snapshot(store);
+    expect(preview['events'], hasLength(4));
+    expect((preview['calendars'] as List).single['id'], 'calendar');
+    store.profile['hiddenCalendars'] = ['calendar'];
+    expect(WidgetBridge.snapshot(store)['events'], isEmpty);
+    store.profile['hiddenCalendars'] = [];
+    store.error = 'Access changed';
+    expect(WidgetBridge.snapshot(store)['calendars'], isEmpty);
+    expect(WidgetBridge.snapshot(store)['events'], isEmpty);
+  });
+
+  testWidgets(
+    'native widget handoff is consumed and sign-out clears the preview',
+    (tester) async {
+      const channel = MethodChannel('auto_scheduler/widgets');
+      final writes = <Map<dynamic, dynamic>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'takeLaunchAction') {
+          return {
+            'action': 'calendar',
+            'calendarId': 'calendar',
+            'date': '2027-02-14',
+          };
+        }
+        if (call.method == 'update') writes.add(call.arguments as Map);
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        );
+        WidgetBridge.action.value = null;
+      });
+      await WidgetBridge.initialize();
+      expect(WidgetBridge.action.value!.calendarId, 'calendar');
+      expect(WidgetBridge.action.value!.date, DateTime(2027, 2, 14));
+      final store = _FixtureStore()..profile['widgetEventDetails'] = true;
+      addTearDown(store.dispose);
+      final update = WidgetBridge.update(store);
+      final clear = WidgetBridge.clear();
+      await Future.wait([update, clear]);
+      expect(
+        (jsonDecode(writes.first['snapshot'] as String) as Map)['events'],
+        hasLength(4),
+      );
+      expect(writes.last['uid'], '');
+      expect(jsonDecode(writes.last['snapshot'] as String), isEmpty);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'typed widget request opens review with the named calendar and time',
+    (tester) async {
+      final store = _FixtureStore()..loading = false;
+      addTearDown(store.dispose);
+      await tester.binding.setSurfaceSize(const Size(600, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: AIChatScreen(
+            store: store,
+            initialText:
+                'Meeting tomorrow at 10am for 30 minutes in Personal calendar',
+          ),
+        ),
+      );
+      await tester.tap(find.text('Preview events'));
+      await tester.pumpAndSettle();
+      expect(find.text('Calendar: Personal'), findsOneWidget);
+      await tester.ensureVisible(find.text('Review & save'));
+      await tester.tap(find.text('Review & save'));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<WorkspaceEventEditor>(
+        find.byType(WorkspaceEventEditor),
+      );
+      expect(editor.calendarId, 'calendar');
+      expect(editor.title, 'Meeting');
+      expect(editor.date!.hour, 10);
+      expect(editor.end!.difference(editor.date!).inMinutes, 30);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   group('Calendar access policy', () {
     final data = <String, dynamic>{

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_capture_background"
+    android:padding="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="40dp">
+        <TextView android:id="@+id/widget_calendar_name" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent"
+            android:gravity="center_vertical" android:text="@string/widget_all_calendars"
+            android:textColor="#A99BFF" android:textSize="15sp" android:textStyle="bold"
+            android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/widget_new_event" android:layout_width="40dp"
+            android:layout_height="match_parent" android:gravity="center"
+            android:text="+" android:textSize="24sp" android:textColor="#F5F5F7"
+            android:contentDescription="@string/widget_add"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="36dp">
+        <TextView android:id="@+id/widget_previous" android:layout_width="40dp"
+            android:layout_height="match_parent" android:gravity="center"
+            android:text="‹" android:textSize="26sp" android:textColor="#F5F5F7"
+            android:contentDescription="@string/widget_previous_month"/>
+        <TextView android:id="@+id/widget_month" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent" android:gravity="center"
+            android:text="@string/widget_calendar_title" android:textColor="#F5F5F7" android:textSize="15sp"
+            android:maxLines="1" android:ellipsize="end" android:contentDescription="@string/widget_today"/>
+        <TextView android:id="@+id/widget_next_month" android:layout_width="40dp"
+            android:layout_height="match_parent" android:gravity="center"
+            android:text="›" android:textSize="26sp" android:textColor="#F5F5F7"
+            android:contentDescription="@string/widget_next_month"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="24dp">
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_mon"/>
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_tue"/>
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_wed"/>
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_thu"/>
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_fri"/>
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_sat"/>
+        <TextView style="@style/WidgetWeekday" android:text="@string/widget_sun"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_weeks" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical"/>
+    <TextView android:id="@+id/widget_calendar_agenda" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="12sp" android:textColor="#F5F5F7"
+        android:maxLines="5" android:ellipsize="end" android:visibility="gone" android:paddingTop="4dp"/>
+    <TextView android:id="@+id/widget_status" android:layout_width="match_parent"
+        android:layout_height="32dp" android:gravity="center_vertical"
+        android:text="@string/widget_sign_in" android:textColor="#A1A1AA"
+        android:textSize="10sp" android:maxLines="2" android:ellipsize="end"/>
+</LinearLayout>

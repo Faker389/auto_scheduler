@@ -14,7 +14,12 @@ class SchedulingProposal {
 /// An explicit, offline grammar, not an LLM. Ambiguous or unsupported commands
 /// are rejected instead of quietly dropping instructions.
 class QuickScheduleParser {
-  static List<SchedulingProposal> parse(String input, DateTime now) {
+  static List<SchedulingProposal> parse(
+    String input,
+    DateTime now, {
+    Map<String, String> calendars = const {},
+    String? defaultCalendarId,
+  }) {
     if (input.trim().isEmpty || input.length > 4000) {
       throw const FormatException('Enter a request of up to 4,000 characters.');
     }
@@ -36,7 +41,7 @@ class QuickScheduleParser {
       throw const FormatException('Please schedule up to 10 events at a time.');
     final proposals = <SchedulingProposal>[];
     final pattern = RegExp(
-      r'^(?:add |create |schedule )?(.+?)\s+(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s+for\s+(\d+)\s*(minutes?|mins?|hours?|hrs?))?[.!]?$',
+      r'^(?:add |create |schedule )?(.+?)\s+(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s+for\s+(\d+)\s*(minutes?|mins?|hours?|hrs?))?(?:\s+(?:in|on|to)\s+(.+?))?[.!]?$',
       caseSensitive: false,
     );
     const weekdays = [
@@ -57,6 +62,44 @@ class QuickScheduleParser {
         );
       }
       final title = match[1]!.trim();
+      var calendarId = defaultCalendarId;
+      final requested = match[8]?.trim();
+      if (requested != null) {
+        // Try the exact name first: a real calendar may itself end in "calendar".
+        final names = [
+          requested,
+          requested.replaceFirst(
+            RegExp(r'\s+calendar$', caseSensitive: false),
+            '',
+          ),
+          requested
+              .replaceFirst(RegExp(r'^the\s+', caseSensitive: false), '')
+              .replaceFirst(RegExp(r'\s+calendar$', caseSensitive: false), ''),
+        ];
+        List<String> matches = [];
+        for (final name in names) {
+          matches =
+              calendars.entries
+                  .where(
+                    (entry) =>
+                        entry.value.trim().toLowerCase() == name.toLowerCase(),
+                  )
+                  .map((entry) => entry.key)
+                  .toList();
+          if (matches.isNotEmpty) break;
+        }
+        if (matches.length != 1) {
+          throw FormatException(
+            matches.isEmpty
+                ? 'No writable calendar named “$requested”. Choose a calendar below or use its exact name.'
+                : 'More than one calendar is named “$requested”. Choose one below and leave the calendar name out of the request.',
+          );
+        }
+        calendarId = matches.single;
+      }
+      if (calendarId != null && !calendars.containsKey(calendarId)) {
+        throw const FormatException('Choose a calendar you can add events to.');
+      }
       final dateText = match[2]!.toLowerCase();
       DateTime day;
       if (dateText == 'today' || dateText == 'tomorrow') {
@@ -108,6 +151,7 @@ class QuickScheduleParser {
           title: title,
           start: start,
           end: start.add(Duration(minutes: duration)),
+          calendarId: calendarId,
         ),
       );
     }

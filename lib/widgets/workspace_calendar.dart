@@ -13,10 +13,14 @@ enum ScheduleView { day, week, month, year, agenda }
 class WorkspaceCalendarView extends StatefulWidget {
   final WorkspaceStore store;
   final VoidCallback onCreateCalendar;
+  final String? initialCalendarId;
+  final DateTime? initialDate;
   const WorkspaceCalendarView({
     super.key,
     required this.store,
     required this.onCreateCalendar,
+    this.initialCalendarId,
+    this.initialDate,
   });
   @override
   State<WorkspaceCalendarView> createState() => _WorkspaceCalendarViewState();
@@ -33,6 +37,14 @@ class _WorkspaceCalendarViewState extends State<WorkspaceCalendarView> {
   @override
   void initState() {
     super.initState();
+    _selected = DateUtils.dateOnly(widget.initialDate ?? DateTime.now());
+    final calendarId = widget.initialCalendarId;
+    if (calendarId != null &&
+        _visibleCalendars.any((calendar) => calendar.id == calendarId)) {
+      _excluded.addAll(
+        _visibleCalendars.where((c) => c.id != calendarId).map((c) => c.id),
+      );
+    }
     _clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });

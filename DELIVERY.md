@@ -1,5 +1,44 @@
 # Redesign delivery and release gates
 
+## Android home-screen widgets
+
+- **Calendar** replaces the original agenda widget. It defaults to 4 × 4 cells,
+  resizes horizontally and vertically, shows a Monday-first month grid with
+  event indicators, and adds an agenda when tall enough. Tap the calendar name
+  to cycle through All calendars and individual calendars. Each widget keeps
+  its own selection and month. Arrows browse months; the month heading returns
+  to today. Tapping a day opens that date and calendar in the workspace.
+- **Quick schedule** defaults to 3 × 1 cells and can shrink to 2 × 1 where the
+  launcher permits. Android RemoteViews do not support editable text inputs:
+  the prompt/send control opens the app with the input focused; the microphone
+  opens speech capture. The transcript is editable before previewing events.
+- Profile offers **Add calendar widget** and **Add quick schedule widget**
+  using the launcher's pin request, with manual widget-picker instructions on
+  unsupported launchers.
+- Enable **Show calendar details in Android widgets** in Profile to display
+  calendar names and event titles. Hidden, archived and inaccessible calendars
+  are excluded. Sign-out clears the native snapshot and per-widget selections.
+  This is a local preview updated while the app syncs, not a background Firebase
+  worker. The footer shows the last update and opens the app to refresh. Large
+  workspaces keep the 500 events nearest today and label the preview partial.
+- Local English scheduling accepts a calendar suffix, for example
+  `Team meeting tomorrow at 10am for 30 minutes in Work calendar`.
+  Requests without a name use the selected calendar. Unknown or ambiguous
+  names require clarification. Review & save uses the existing event editor
+  and transactional permission checks. Nothing is written just by interpreting
+  a request. Broader natural-language requests require the configured AI service.
+- Widget installation requires a rebuilt Android binary; Flutter hot reload
+  and web builds cannot register native widget providers. Launcher cell sizes
+  vary. iOS WidgetKit remains unimplemented.
+
+Widget validation: 21 Flutter tests pass, including named-calendar resolution,
+unknown/duplicate-name rejection, native handoff, sign-out snapshot clearing,
+selected-day navigation, and request-to-event-editor review. Static analysis
+has no errors or warnings (info lints remain). Android debug and release APK
+builds succeed. Both widgets were placed and rendered on a Pixel emulator;
+month navigation and return-to-today were exercised. Authenticated Firestore
+saves and microphone recognition on a physical phone still need device QA.
+
 This is a working redesign of the Flutter workspace, **not completion of the
 entire production specification**. No production rules, data migrations or
 external services were deployed. Existing Firebase project configuration and
@@ -34,8 +73,8 @@ authentication integrations remain in place.
 - Explicitly activated speech recognition, live transcript, audio-level display,
   stop/error states and platform fallback to typing. The app does not persist
   audio; platform speech services can process audio under their own policies.
-- Android resizable small/medium home-screen widget, next event and agenda
-  snapshot, foreground voice and quick-add handoffs. Event details require an
+- Android resizable month-calendar and compact quick-schedule home-screen widgets,
+  calendar switching, agenda preview and foreground text/voice handoffs. Event details require an
   explicit profile opt-in; sign-out clears the snapshot.
 - Display-name editing, appearance preference, private account section, honest
   subscription availability, standards-based ICS clipboard export.
@@ -114,7 +153,7 @@ transaction path as manual creation.
 
 - Android widget snapshots update while the authenticated app synchronizes.
   The widget explicitly says to open the app to refresh. It is not a background
-  calendar-sync worker. Resizing reveals the medium agenda. Launcher, microphone,
+  calendar-sync worker. Resizing taller reveals the agenda. Launcher, microphone,
   offline launch and sign-out behavior still require physical-device QA.
 - iOS microphone usage descriptions are configured. An iOS WidgetKit target,
   App Group, App Intents/Siri Shortcuts, signing and Xcode/device validation are

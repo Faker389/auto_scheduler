@@ -2,6 +2,7 @@ import 'package:calendar/auth/user_Logged_data.dart';
 import 'package:calendar/database/scheduling_service.dart';
 import 'package:calendar/database/workspace_store.dart';
 import 'package:calendar/models/scheduling_request.dart';
+import 'package:calendar/models/calendar_access.dart';
 import 'package:calendar/widgets/workspace_components.dart';
 import 'package:calendar/widgets/workspace_event_editor.dart';
 import 'package:flutter/foundation.dart';
@@ -13,11 +14,13 @@ class AIChatScreen extends StatefulWidget {
   final WorkspaceStore? store;
   final bool startVoice;
   final String? initialText;
+  final bool focusInput;
   const AIChatScreen({
     super.key,
     this.store,
     this.startVoice = false,
     this.initialText,
+    this.focusInput = false,
   });
   @override
   State<AIChatScreen> createState() => _AIChatScreenState();
@@ -32,6 +35,29 @@ class _AIChatScreenState extends State<AIChatScreen> {
   bool _listening = false;
   double _level = 0;
   String? _message;
+  String? _calendarId;
+
+  List<WorkspaceCalendar> get _writable =>
+      _store.calendars
+          .where(
+            (c) =>
+                c.data['archived'] != true &&
+                c.access(_store.uid).allows(CalendarAbility.createEvents),
+          )
+          .toList();
+
+  void _refreshCalendars() {
+    final calendars = _writable;
+    if (!calendars.any((c) => c.id == _calendarId)) {
+      _calendarId =
+          calendars
+              .where((c) => c.id == _store.profile['defaultCalendar'])
+              .firstOrNull
+              ?.id ??
+          calendars.firstOrNull?.id;
+    }
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -39,6 +65,8 @@ class _AIChatScreenState extends State<AIChatScreen> {
     _store =
         widget.store ?? (WorkspaceStore(HiveService().getUserUuid())..start());
     _input.text = widget.initialText ?? '';
+    _store.addListener(_refreshCalendars);
+    _refreshCalendars();
     if (widget.startVoice) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _voice();
@@ -60,6 +88,7 @@ class _AIChatScreenState extends State<AIChatScreen> {
       final proposals = await SchedulingService().interpret(
         _input.text.trim(),
         _store,
+        defaultCalendarId: _calendarId,
       );
       if (mounted) setState(() => _proposals = proposals);
     } catch (e) {
@@ -187,14 +216,33 @@ class _AIChatScreenState extends State<AIChatScreen> {
                     'Use a date and an explicit time for each one-time event.',
               ),
             const SizedBox(height: 24),
+            DropdownButtonFormField<String>(
+              value: _calendarId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Calendar'),
+              hint: const Text('Create or join a calendar first'),
+              items: [
+                for (final calendar in _writable)
+                  DropdownMenuItem(
+                    value: calendar.id,
+                    child: Text(calendar.name),
+                  ),
+              ],
+              onChanged:
+                  _working
+                      ? null
+                      : (value) => setState(() => _calendarId = value),
+            ),
+            const SizedBox(height: 16),
             TextField(
+              autofocus: widget.focusInput && !widget.startVoice,
               controller: _input,
               minLines: 3,
               maxLines: 8,
               maxLength: 4000,
               decoration: const InputDecoration(
                 hintText:
-                    'Gym tomorrow at 7am for 1 hour; dentist Friday at 10am for 30 minutes',
+                    'Team meeting tomorrow at 10am for 30 minutes in Work calendar',
                 labelText: 'What would you like to plan?',
                 alignLabelWithHint: true,
               ),
@@ -219,7 +267,10 @@ class _AIChatScreenState extends State<AIChatScreen> {
               runSpacing: 8,
               children: [
                 FilledButton.icon(
-                  onPressed: _working ? null : _interpret,
+                  onPressed:
+                      _working || _store.loading || _calendarId == null
+                          ? null
+                          : _interpret,
                   icon: const Icon(Icons.auto_awesome, size: 18),
                   label: Text(_working ? 'Interpreting…' : 'Preview events'),
                 ),
@@ -233,6 +284,7 @@ class _AIChatScreenState extends State<AIChatScreen> {
             const SizedBox(height: 16),
             Text(
               'Nothing is saved until you review and confirm. '
+              'Use the selected calendar or end your request with “in Work calendar”. '
               'Quick scheduling proposes one hour when no duration is given. '
               'Voice starts only when you tap the microphone; the app does not store recordings.',
               style: TextStyle(
@@ -291,6 +343,10 @@ class _AIChatScreenState extends State<AIChatScreen> {
                 '${DateFormat('EEE, MMM d · HH:mm').format(proposal.start)}'
                 ' – ${DateFormat.Hm().format(proposal.end)} · ${proposal.start.timeZoneName}',
               ),
+              const SizedBox(height: 8),
+              Text(
+                'Calendar: ${_store.calendars.where((c) => c.id == proposal.calendarId).firstOrNull?.name ?? 'Choose when reviewing'}',
+              ),
               if (conflicts > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -324,6 +380,7 @@ class _AIChatScreenState extends State<AIChatScreen> {
   void dispose() {
     if (_speech.isListening) _speech.cancel();
     _input.dispose();
+    _store.removeListener(_refreshCalendars);
     if (widget.store == null) _store.dispose();
     super.dispose();
   }

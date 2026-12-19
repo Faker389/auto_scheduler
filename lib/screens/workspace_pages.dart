@@ -688,6 +688,21 @@ class WorkspaceProfilePage extends StatefulWidget {
 }
 
 class _WorkspaceProfilePageState extends State<WorkspaceProfilePage> {
+  Future<void> _pinWidget(String kind) async {
+    await WidgetBridge.update(widget.store);
+    final requested = await WidgetBridge.pin(kind);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          requested
+              ? 'Confirm placement on your home screen.'
+              : 'Long-press your home screen, choose Widgets, then Auto Scheduler.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _editName() async {
     final form = GlobalKey<FormState>();
     final controller = TextEditingController(
@@ -859,10 +874,10 @@ class _WorkspaceProfilePageState extends State<WorkspaceProfilePage> {
         if (WidgetBridge.supported) ...[
           Card(
             child: SwitchListTile.adaptive(
-              title: const Text('Show event details in Android widget'),
+              title: const Text('Show calendar details in Android widgets'),
               subtitle: const Text(
-                'Event titles will be visible on your home screen. '
-                'Add the Auto Scheduler widget from your launcher, then resize it for an agenda.',
+                'Calendar names and event titles will be visible on your home screen. '
+                'The preview refreshes when the app syncs.',
               ),
               value: profile['widgetEventDetails'] == true,
               onChanged: (value) async {
@@ -873,6 +888,30 @@ class _WorkspaceProfilePageState extends State<WorkspaceProfilePage> {
                 }
               },
             ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _pinWidget('calendar'),
+                icon: const Icon(Icons.calendar_month),
+                label: const Text('Add calendar widget'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _pinWidget('capture'),
+                icon: const Icon(Icons.mic_none),
+                label: const Text('Add quick schedule widget'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Calendar: tap its name to switch calendars, use arrows to change months, '
+            'or tap a day to open it. Resize taller for an agenda.\n'
+            'Quick schedule: a 3 × 1 widget, resizable to 2 × 1 on supported launchers. '
+            'Tap to type or use the microphone, then review and save in the app.',
           ),
           const SizedBox(height: 24),
         ],
